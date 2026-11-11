@@ -10,3 +10,10 @@ work_experience.md
 /*.har
 /*.json
 /*.html
+
+# Local runtime artifacts (must never be published)
+hh.ru_cookies.txt
+log.txt
+*.jsonl
+/*.exe
+prompts/archive/
