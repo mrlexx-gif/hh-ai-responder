@@ -444,6 +444,71 @@ type BadgeItem struct {
 	URL         string `json:"url"`
 }
 
+// decodeCollection decodes a hh.ru collection that may arrive in one of the
+// following shapes:
+//
+//	{"logo": [{...}, {...}]} // canonical wrapper object
+//	[{...}, {...}]           // bare array, seen in some responses
+//	{...}                    // single item without a wrapper
+//	null                     // absent value
+//
+// hh.ru is not consistent here: for example "company.logos" is an object for
+// most employers but an array for some of them, which used to abort decoding of
+// the whole chat.
+func decodeCollection[T any](data []byte, key string) ([]T, error) {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
+		return nil, nil
+	}
+
+	switch data[0] {
+	case '[':
+		var items []T
+		if err := json.Unmarshal(data, &items); err != nil {
+			return nil, err
+		}
+		return items, nil
+
+	case '{':
+		var wrapper map[string]json.RawMessage
+		if err := json.Unmarshal(data, &wrapper); err != nil {
+			return nil, err
+		}
+
+		raw, wrapped := wrapper[key]
+		if !wrapped {
+			// No wrapper key: the object is the item itself.
+			var item T
+			if err := json.Unmarshal(data, &item); err != nil {
+				return nil, err
+			}
+			return []T{item}, nil
+		}
+		return decodeCollection[T](raw, key)
+
+	default:
+		return nil, fmt.Errorf("unexpected %q payload: %s", key, string(data))
+	}
+}
+
+func (l *Logos) UnmarshalJSON(data []byte) error {
+	items, err := decodeCollection[LogoItem](data, "logo")
+	if err != nil {
+		return err
+	}
+	l.Logo = items
+	return nil
+}
+
+func (b *Badges) UnmarshalJSON(data []byte) error {
+	items, err := decodeCollection[BadgeItem](data, "badge")
+	if err != nil {
+		return err
+	}
+	b.Badge = items
+	return nil
+}
+
 // type Compensation struct {
 // 	NoCompensation interface{} `json:"noCompensation"`
 // }
@@ -857,11 +922,54 @@ func (r *HHAIResponder) GetChatData(chatID int64, applicantID int64) (*ChatDataR
 		return nil, err
 	}
 
+	return decodeChatDataResponse(resp.Body)
+}
+
+// decodeChatDataResponse decodes the /chatik/api/chat_data payload.
+//
+// hh.ru periodically changes the shape of the nested resources (for example
+// "company.logos" arrives as a JSON array instead of an object), and a single
+// unexpected field used to abort decoding of the whole chat. Messages, chat
+// states and display info stay usable in that case, so the decode is retried
+// without resources instead of dropping the chat entirely.
+func decodeChatDataResponse(body []byte) (*ChatDataResponse, error) {
 	var result ChatDataResponse
-	if err := json.Unmarshal(resp.Body, &result); err != nil {
+	err := json.Unmarshal(body, &result)
+	if err == nil {
+		return &result, nil
+	}
+
+	var lenient struct {
+		Chat             ChatDetail       `json:"chat"`
+		MissingResources MissingResources `json:"missingResources"`
+		Display          ChatDisplay      `json:"display"`
+		ChatStates       ChatStates       `json:"chatStates"`
+		Suggestions      Suggestions      `json:"suggestions"`
+		HasButtons       bool             `json:"hasMessagesWithTextButtons"`
+		CallAvailable    bool             `json:"callAvailable"`
+		TopicStates      interface{}      `json:"negotiationTopicsAvailableStates"`
+	}
+	if lenientErr := json.Unmarshal(body, &lenient); lenientErr != nil {
+		// The chat itself is broken, so the resources are not the issue.
 		return nil, err
 	}
-	return &result, nil
+
+	// Resources are only used for display purposes and are not needed to read
+	// messages, so an unexpected shape must not block the whole chat.
+	if logger != nil {
+		logger.Debug("chat_data resources skipped, unexpected shape: %v", err)
+	}
+
+	return &ChatDataResponse{
+		Chat:             lenient.Chat,
+		MissingResources: lenient.MissingResources,
+		Display:          lenient.Display,
+		ChatStates:       lenient.ChatStates,
+		Suggestions:      lenient.Suggestions,
+		HasButtons:       lenient.HasButtons,
+		CallAvailable:    lenient.CallAvailable,
+		TopicStates:      lenient.TopicStates,
+	}, nil
 }
 
 func generateUUIDv4() (string, error) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"html"
 	"net/url"
 	"os"
@@ -167,5 +168,135 @@ func TestResumeSearchParamsKeepsExplicitFilters(t *testing.T) {
 	}
 	if got := params.Get("resume"); got != "explicit-hash" {
 		t.Fatalf("expected explicit resume to be preserved, got %q", got)
+	}
+}
+
+func TestLogosUnmarshalAcceptsObjectArrayAndSingleItem(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{
+			name: "wrapper object",
+			raw:  `{"logo":[{"@type":"logo","@url":"https://img/1"},{"@type":"logo","@url":"https://img/2"}]}`,
+			want: []string{"https://img/1", "https://img/2"},
+		},
+		{
+			name: "bare array",
+			raw:  `[{"@type":"logo","@url":"https://img/1"}]`,
+			want: []string{"https://img/1"},
+		},
+		{
+			name: "single item",
+			raw:  `{"@type":"logo","@url":"https://img/1"}`,
+			want: []string{"https://img/1"},
+		},
+		{name: "empty array", raw: `[]`, want: nil},
+		{name: "null", raw: `null`, want: nil},
+	}
+
+	for _, tc := range cases {
+		var logos Logos
+		if err := json.Unmarshal([]byte(tc.raw), &logos); err != nil {
+			t.Fatalf("%s: unexpected error: %v", tc.name, err)
+		}
+
+		if len(logos.Logo) != len(tc.want) {
+			t.Fatalf("%s: got %d logos, want %d: %+v",
+				tc.name, len(logos.Logo), len(tc.want), logos.Logo)
+		}
+		for i, wantURL := range tc.want {
+			if logos.Logo[i].URL != wantURL {
+				t.Fatalf("%s: logo %d URL = %q, want %q",
+					tc.name, i, logos.Logo[i].URL, wantURL)
+			}
+		}
+	}
+}
+
+func TestBadgesUnmarshalAcceptsBareArray(t *testing.T) {
+	var badges Badges
+	if err := json.Unmarshal([]byte(`[{"type":"verified","description":"Checked"}]`), &badges); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(badges.Badge) != 1 || badges.Badge[0].Type != "verified" {
+		t.Fatalf("unexpected badges: %+v", badges.Badge)
+	}
+}
+
+// chat_data used to be decoded into one huge struct, so an unexpected shape of
+// a nested resource (e.g. "company.logos" arriving as an array) aborted
+// decoding of the whole chat and messages were never loaded.
+func TestChatDataUnmarshalAcceptsArrayLogos(t *testing.T) {
+	body := []byte(`{
+		"chat": {
+			"id": 5778331345,
+			"messages": {"items": [{"id": 1, "text": "Здравствуйте!"}]}
+		},
+		"resources": {
+			"vacancies": {
+				"12345": {
+					"vacancyId": 12345,
+					"name": "Go Developer",
+					"company": {
+						"id": 1,
+						"name": "Acme",
+						"logos": [{"@type": "logo", "@url": "https://img/logo"}]
+					}
+				}
+			}
+		}
+	}`)
+
+	var resp ChatDataResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("chat_data with array logos must decode: %v", err)
+	}
+
+	logos := resp.Resources.Vacancies["12345"].Company.Logos.Logo
+	if len(logos) != 1 || logos[0].URL != "https://img/logo" {
+		t.Fatalf("unexpected logos: %+v", logos)
+	}
+}
+
+func TestDecodeChatDataResponseFallsBackOnUnexpectedResources(t *testing.T) {
+	// vacancyProperties is an object in the real payload; anything else makes
+	// the strict decode fail, but messages must still be available.
+	body := []byte(`{
+		"chat": {
+			"id": 5778331345,
+			"messages": {"items": [{"id": 1, "text": "Здравствуйте!"}]}
+		},
+		"resources": {
+			"vacancies": {
+				"12345": {
+					"vacancyId": 12345,
+					"name": "Go Developer",
+					"vacancyProperties": "unexpected"
+				}
+			}
+		},
+		"chatStates": {"writeMessageState": {"allowed": true}}
+	}`)
+
+	resp, err := decodeChatDataResponse(body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(resp.Chat.Messages.Items) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(resp.Chat.Messages.Items))
+	}
+	if resp.Chat.Messages.Items[0].Text != "Здравствуйте!" {
+		t.Fatalf("unexpected message text: %q", resp.Chat.Messages.Items[0].Text)
+	}
+	if !resp.ChatStates.WriteMessageState.Allowed {
+		t.Fatal("expected writeMessageState to be preserved")
+	}
+}
+
+func TestDecodeChatDataResponseRejectsBrokenChat(t *testing.T) {
+	if _, err := decodeChatDataResponse([]byte(`{"chat":{"id":"not-a-number"}}`)); err == nil {
+		t.Fatal("expected an error for a broken chat payload")
 	}
 }
