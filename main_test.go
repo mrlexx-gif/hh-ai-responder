@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDecodeEmbeddedJSONRaw(t *testing.T) {
@@ -260,6 +261,196 @@ func TestChatDataUnmarshalAcceptsArrayLogos(t *testing.T) {
 	}
 }
 
+// hh.ru used to send vacancy "professionalRoleIds" wrapped into objects, but the
+// current payload is a plain array of numbers. Decoding the numbers into the
+// wrapper struct failed with "cannot unmarshal number into Go struct field
+// ChatDetailVacancy.resources.vacancies.professionalRoleIds of type
+// main.ProfessionalRole" and dropped all resources.
+func TestProfessionalRoleIDsUnmarshal(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want []int
+	}{
+		{name: "numbers", raw: `[11,12]`, want: []int{11, 12}},
+		{name: "single number", raw: `[11]`, want: []int{11}},
+		{name: "wrapped objects", raw: `[{"professionalRoleId":[11,12]}]`, want: []int{11, 12}},
+		{name: "null", raw: `null`, want: nil},
+		{name: "unexpected shape", raw: `"oops"`, want: nil},
+	}
+
+	for _, tc := range tests {
+		var ids ProfessionalRoleIDs
+		if err := json.Unmarshal([]byte(tc.raw), &ids); err != nil {
+			t.Fatalf("%s: unexpected error: %v", tc.name, err)
+		}
+		if len(ids) != len(tc.want) {
+			t.Fatalf("%s: got %v, want %v", tc.name, ids, tc.want)
+		}
+		for i := range tc.want {
+			if ids[i] != tc.want[i] {
+				t.Fatalf("%s: got %v, want %v", tc.name, ids, tc.want)
+			}
+		}
+	}
+}
+
+// "employment" is a plain string in the real payload (it used to be an object),
+// which used to abort decoding of the whole resources block with
+// "cannot unmarshal string into Go struct field ChatDetailVacancy...employment
+// of type main.Employment".
+func TestEmploymentUnmarshalAcceptsStringAndObject(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "string", raw: `"FULL"`, want: "FULL"},
+		{name: "object", raw: `{"@type":"PART"}`, want: "PART"},
+		{name: "null", raw: `null`, want: ""},
+		{name: "unexpected shape", raw: `42`, want: ""},
+	}
+
+	for _, tc := range tests {
+		var employment Employment
+		if err := json.Unmarshal([]byte(tc.raw), &employment); err != nil {
+			t.Fatalf("%s: unexpected error: %v", tc.name, err)
+		}
+		if employment.Type != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.name, employment.Type, tc.want)
+		}
+	}
+}
+
+func TestChatDataUnmarshalAcceptsStringEmployment(t *testing.T) {
+	body := []byte(`{
+		"chat": {"id": 5778331345},
+		"resources": {
+			"vacancies": {
+				"12345": {
+					"vacancyId": 12345,
+					"name": "Go Developer",
+					"employment": "FULL",
+					"company": {"name": "Acme"},
+					"compensation": {"from": 100000, "to": 150000, "currencyCode": "RUR"}
+				}
+			}
+		}
+	}`)
+
+	var resp ChatDataResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("string employment must decode: %v", err)
+	}
+
+	vacancy := resp.Resources.Vacancies["12345"]
+	if vacancy.Employment.Type != "FULL" {
+		t.Fatalf("unexpected employment: %+v", vacancy.Employment)
+	}
+	if vacancy.Name != "Go Developer" || vacancy.Company.Name != "Acme" {
+		t.Fatalf("vacancy data lost: %+v", vacancy)
+	}
+	if vacancy.Compensation.From == nil || *vacancy.Compensation.From != 100000 {
+		t.Fatalf("compensation lost: %+v", vacancy.Compensation)
+	}
+}
+
+// hh.ru sends workFormats, workScheduleByDays, workingHours and
+// experimentalModes as arrays of plain strings, not as arrays of wrapper
+// objects, which used to skip those fields in every vacancy.
+func TestChatDataVacancyUnmarshalAcceptsStringEnumLists(t *testing.T) {
+	body := []byte(`{
+		"chat": {"id": 5778331345},
+		"resources": {
+			"vacancies": {
+				"12345": {
+					"vacancyId": 12345,
+					"name": "Go Developer",
+					"workFormats": ["REMOTE", "HYBRID"],
+					"workScheduleByDays": ["FIVE_DAYS"],
+					"workingHours": ["FULL_DAY"],
+					"experimentalModes": ["ACCEPT_LABOR_CONTRACT"]
+				}
+			}
+		}
+	}`)
+
+	var resp ChatDataResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("string enum lists must decode: %v", err)
+	}
+
+	vacancy := resp.Resources.Vacancies["12345"]
+	if len(vacancy.WorkFormats) != 2 || vacancy.WorkFormats[0] != "REMOTE" || vacancy.WorkFormats[1] != "HYBRID" {
+		t.Fatalf("unexpected workFormats: %+v", vacancy.WorkFormats)
+	}
+	if len(vacancy.WorkScheduleByDays) != 1 || vacancy.WorkScheduleByDays[0] != "FIVE_DAYS" {
+		t.Fatalf("unexpected workScheduleByDays: %+v", vacancy.WorkScheduleByDays)
+	}
+	if len(vacancy.WorkingHours) != 1 || vacancy.WorkingHours[0] != "FULL_DAY" {
+		t.Fatalf("unexpected workingHours: %+v", vacancy.WorkingHours)
+	}
+	if len(vacancy.ExperimentalModes) != 1 || vacancy.ExperimentalModes[0] != "ACCEPT_LABOR_CONTRACT" {
+		t.Fatalf("unexpected experimentalModes: %+v", vacancy.ExperimentalModes)
+	}
+}
+
+// A field with a shape the struct does not model must not abort the whole
+// resources decode: the vacancy itself (and other vacancies) stay usable.
+func TestChatDataVacancySkipsUnexpectedFieldShape(t *testing.T) {
+	body := []byte(`{
+		"chat": {"id": 5778331345},
+		"resources": {
+			"vacancies": {
+				"12345": {
+					"vacancyId": 12345,
+					"name": "Go Developer",
+					"workFormats": "REMOTE",
+					"company": {"name": "Acme"}
+				},
+				"67890": {"vacancyId": 67890, "name": "Rust Developer"}
+			}
+		}
+	}`)
+
+	var resp ChatDataResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("unexpected field shape must not abort decoding: %v", err)
+	}
+
+	if got := resp.Resources.Vacancies["12345"]; got.Name != "Go Developer" || got.Company.Name != "Acme" {
+		t.Fatalf("vacancy data lost: %+v", got)
+	}
+	if got := resp.Resources.Vacancies["67890"]; got.Name != "Rust Developer" {
+		t.Fatalf("second vacancy data lost: %+v", got)
+	}
+}
+
+func TestChatDataUnmarshalAcceptsNumericProfessionalRoleIds(t *testing.T) {
+	body := []byte(`{
+		"chat": {"id": 5778331345},
+		"resources": {
+			"vacancies": {
+				"12345": {
+					"vacancyId": 12345,
+					"name": "Go Developer",
+					"professionalRoleIds": [11, 12]
+				}
+			}
+		}
+	}`)
+
+	var resp ChatDataResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("numeric professionalRoleIds must decode: %v", err)
+	}
+
+	roles := resp.Resources.Vacancies["12345"].ProfessionalRoleIds
+	if len(roles) != 2 || roles[0] != 11 || roles[1] != 12 {
+		t.Fatalf("unexpected professional roles: %+v", roles)
+	}
+}
+
 func TestDecodeChatDataResponseFallsBackOnUnexpectedResources(t *testing.T) {
 	// vacancyProperties is an object in the real payload; anything else makes
 	// the strict decode fail, but messages must still be available.
@@ -298,5 +489,45 @@ func TestDecodeChatDataResponseFallsBackOnUnexpectedResources(t *testing.T) {
 func TestDecodeChatDataResponseRejectsBrokenChat(t *testing.T) {
 	if _, err := decodeChatDataResponse([]byte(`{"chat":{"id":"not-a-number"}}`)); err == nil {
 		t.Fatal("expected an error for a broken chat payload")
+	}
+}
+
+func TestParseConfigChatScanSettings(t *testing.T) {
+	cfg, err := parseConfig([]string{"-maxChatPages", "25", "-ageLimit", "12h30m"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.MaxChatPages != 25 {
+		t.Fatalf("MaxChatPages = %d, want 25", cfg.MaxChatPages)
+	}
+	if want := 12*time.Hour + 30*time.Minute; cfg.ChatAgeLimit != want {
+		t.Fatalf("ChatAgeLimit = %s, want %s", cfg.ChatAgeLimit, want)
+	}
+}
+
+func TestParseConfigChatScanDefaults(t *testing.T) {
+	if defaultMaxChatPages != 10 {
+		t.Fatalf("defaultMaxChatPages = %d, want 10", defaultMaxChatPages)
+	}
+	if defaultChatAgeLimit != 72*time.Hour {
+		t.Fatalf("defaultChatAgeLimit = %s, want 72h", defaultChatAgeLimit)
+	}
+}
+
+func TestParseConfigRejectsInvalidChatScanSettings(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "zero pages", args: []string{"-maxChatPages", "0"}},
+		{name: "negative pages", args: []string{"-maxChatPages", "-3"}},
+		{name: "zero age limit", args: []string{"-ageLimit", "0s"}},
+		{name: "negative age limit", args: []string{"-ageLimit", "-1h"}},
+	}
+
+	for _, tc := range tests {
+		if _, err := parseConfig(tc.args); err == nil {
+			t.Fatalf("%s: expected a validation error", tc.name)
+		}
 	}
 }

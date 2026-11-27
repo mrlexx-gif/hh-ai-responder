@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -39,8 +40,10 @@ const (
 	defaultAIConnectTimeout = 5 * time.Second
 	defaultAIModel          = "llama3:8b"
 	defaultAITimeout        = 30 * time.Second
+	defaultChatAgeLimit     = 72 * time.Hour
 	defaultChatInterval     = 1 * time.Minute
 	defaultHost             = "hh.ru"
+	defaultMaxChatPages     = 10
 	defaultGithubURL        = "https://github.com/s3rgeym"
 	defaultRequestInterval  = 1200 * time.Millisecond
 	defaultWorkers          = 2
@@ -79,6 +82,8 @@ type Config struct {
 	ExtraTestSolutionPrompt string
 	RequestInterval         time.Duration
 	ChatInterval            time.Duration
+	MaxChatPages            int
+	ChatAgeLimit            time.Duration
 	OutputPath              string
 	Contacts                string
 	ListResumes             bool
@@ -359,52 +364,96 @@ type ExtendedResources struct {
 }
 
 type ChatDetailVacancy struct {
-	WorkSchedule            string             `json:"@workSchedule"`
-	ShowContact             bool               `json:"@showContact"`
-	ResponseLetterRequired  bool               `json:"@responseLetterRequired"`
-	VacancyID               int64              `json:"vacancyId"`
-	Name                    string             `json:"name"`
-	Company                 ChatDetailCompany  `json:"company"`
-	Compensation            Compensation       `json:"compensation"`
-	PublicationTime         CustomTime         `json:"publicationTime"`
-	Area                    Area               `json:"area"`
-	AcceptTemporary         bool               `json:"acceptTemporary"`
-	CreationSite            string             `json:"creationSite"`
-	CreationSiteID          int                `json:"creationSiteId"`
-	DisplayHost             string             `json:"displayHost"`
-	LastChangeTime          CustomTime         `json:"lastChangeTime"`
-	CreationTime            time.Time          `json:"creationTime"`
-	CanBeShared             bool               `json:"canBeShared"`
-	EmployerManager         interface{}        `json:"employerManager"`
-	InboxPossibility        bool               `json:"inboxPossibility"`
-	ChatWritePossibility    string             `json:"chatWritePossibility"`
-	Notify                  bool               `json:"notify"`
-	Links                   Links              `json:"links"`
-	AcceptIncompleteResumes bool               `json:"acceptIncompleteResumes"`
-	DriverLicenseTypes      []interface{}      `json:"driverLicenseTypes"`
-	Languages               []interface{}      `json:"languages"`
-	WorkingDays             []interface{}      `json:"workingDays"`
-	WorkingTimeIntervals    []interface{}      `json:"workingTimeIntervals"`
-	WorkingTimeModes        []interface{}      `json:"workingTimeModes"`
-	VacancyProperties       VacancyProperties  `json:"vacancyProperties"`
-	VacancyPlatforms        []string           `json:"vacancyPlatforms"`
-	ProfessionalRoleIds     []ProfessionalRole `json:"professionalRoleIds"`
-	WorkExperience          string             `json:"workExperience"`
-	Employment              Employment         `json:"employment"`
-	ClosedForApplicants     bool               `json:"closedForApplicants"`
-	UserTestPresent         bool               `json:"userTestPresent"`
-	EmploymentForm          string             `json:"employmentForm"`
-	FlyInFlyOutDurations    []interface{}      `json:"flyInFlyOutDurations"`
-	Internship              bool               `json:"internship"`
-	NightShifts             bool               `json:"nightShifts"`
-	WorkFormats             []WorkFormat       `json:"workFormats"`
-	WorkScheduleByDays      []WorkScheduleDays `json:"workScheduleByDays"`
-	WorkingHours            []WorkingHours     `json:"workingHours"`
-	ExperimentalModes       []ExperimentalMode `json:"experimentalModes"`
-	AcceptLaborContract     bool               `json:"acceptLaborContract"`
-	CivilLawContracts       []interface{}      `json:"civilLawContracts"`
-	AutoResponse            AutoResponse       `json:"autoResponse"`
-	InclusivenessTypes      []interface{}      `json:"inclusivenessTypes"`
+	WorkSchedule            string              `json:"@workSchedule"`
+	ShowContact             bool                `json:"@showContact"`
+	ResponseLetterRequired  bool                `json:"@responseLetterRequired"`
+	VacancyID               int64               `json:"vacancyId"`
+	Name                    string              `json:"name"`
+	Company                 ChatDetailCompany   `json:"company"`
+	Compensation            Compensation        `json:"compensation"`
+	PublicationTime         CustomTime          `json:"publicationTime"`
+	Area                    Area                `json:"area"`
+	AcceptTemporary         bool                `json:"acceptTemporary"`
+	CreationSite            string              `json:"creationSite"`
+	CreationSiteID          int                 `json:"creationSiteId"`
+	DisplayHost             string              `json:"displayHost"`
+	LastChangeTime          CustomTime          `json:"lastChangeTime"`
+	CreationTime            time.Time           `json:"creationTime"`
+	CanBeShared             bool                `json:"canBeShared"`
+	EmployerManager         interface{}         `json:"employerManager"`
+	InboxPossibility        bool                `json:"inboxPossibility"`
+	ChatWritePossibility    string              `json:"chatWritePossibility"`
+	Notify                  bool                `json:"notify"`
+	Links                   Links               `json:"links"`
+	AcceptIncompleteResumes bool                `json:"acceptIncompleteResumes"`
+	DriverLicenseTypes      []interface{}       `json:"driverLicenseTypes"`
+	Languages               []interface{}       `json:"languages"`
+	WorkingDays             []interface{}       `json:"workingDays"`
+	WorkingTimeIntervals    []interface{}       `json:"workingTimeIntervals"`
+	WorkingTimeModes        []interface{}       `json:"workingTimeModes"`
+	VacancyProperties       VacancyProperties   `json:"vacancyProperties"`
+	VacancyPlatforms        []string            `json:"vacancyPlatforms"`
+	ProfessionalRoleIds     ProfessionalRoleIDs `json:"professionalRoleIds"`
+	WorkExperience          string              `json:"workExperience"`
+	Employment              Employment          `json:"employment"`
+	ClosedForApplicants     bool                `json:"closedForApplicants"`
+	UserTestPresent         bool                `json:"userTestPresent"`
+	EmploymentForm          string              `json:"employmentForm"`
+	FlyInFlyOutDurations    []interface{}       `json:"flyInFlyOutDurations"`
+	Internship              bool                `json:"internship"`
+	NightShifts             bool                `json:"nightShifts"`
+	WorkFormats             []string            `json:"workFormats"`
+	WorkScheduleByDays      []string            `json:"workScheduleByDays"`
+	WorkingHours            []string            `json:"workingHours"`
+	ExperimentalModes       []string            `json:"experimentalModes"`
+	AcceptLaborContract     bool                `json:"acceptLaborContract"`
+	CivilLawContracts       []interface{}       `json:"civilLawContracts"`
+	AutoResponse            AutoResponse        `json:"autoResponse"`
+	InclusivenessTypes      []interface{}       `json:"inclusivenessTypes"`
+}
+
+// UnmarshalJSON decodes a chat vacancy leniently.
+//
+// The vacancy resource is a trimmed copy of the vacancy payload and hh.ru
+// changes the shape of its fields over time: "professionalRoleIds" used to be
+// wrapped objects and is now an array of numbers, "employment" used to be an
+// object ({"@type": ...}) and is now a plain string. A single such mismatch used
+// to abort decoding of the whole resources block, so the strict decode is
+// retried field by field and fields with an unexpected shape are skipped while
+// the rest of the vacancy (name, links, company, compensation) is preserved.
+func (vacancy *ChatDetailVacancy) UnmarshalJSON(data []byte) error {
+	type plain ChatDetailVacancy
+	var strict plain
+	if err := json.Unmarshal(data, &strict); err == nil {
+		*vacancy = ChatDetailVacancy(strict)
+		return nil
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+
+	*vacancy = ChatDetailVacancy{}
+	target := reflect.ValueOf(vacancy).Elem()
+	targetType := target.Type()
+	for i := 0; i < targetType.NumField(); i++ {
+		name := strings.Split(targetType.Field(i).Tag.Get("json"), ",")[0]
+		if name == "" || name == "-" {
+			continue
+		}
+		raw, ok := fields[name]
+		if !ok {
+			continue
+		}
+		if err := json.Unmarshal(raw, target.Field(i).Addr().Interface()); err != nil {
+			if logger != nil {
+				logger.Debug("vacancy field %q has unexpected shape, ignored: %v", name, err)
+			}
+		}
+	}
+
+	return nil
 }
 
 type ChatDetailCompany struct {
@@ -580,28 +629,74 @@ type StateDetail struct {
 	TranslationKeys       []string `json:"translationKeys"`
 }
 
-type ProfessionalRole struct {
-	ProfessionalRoleId []int `json:"professionalRoleId"`
+// ProfessionalRoleIDs is the "professionalRoleIds" field of a chat vacancy.
+//
+// hh.ru usually sends a plain array of numeric ids (e.g. [11, 12]), but some
+// payloads wrap every id into an object ({"professionalRoleId": [11]}). Both
+// shapes are accepted, and anything else is ignored instead of failing the
+// whole vacancy: resources are only used for display, so dropping one field is
+// better than dropping the entire vacancy block.
+type ProfessionalRoleIDs []int
+
+func (ids *ProfessionalRoleIDs) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
+		*ids = nil
+		return nil
+	}
+
+	var numbers []int
+	if err := json.Unmarshal(data, &numbers); err == nil {
+		*ids = numbers
+		return nil
+	}
+
+	var wrapped []struct {
+		ProfessionalRoleId []int `json:"professionalRoleId"`
+	}
+	if err := json.Unmarshal(data, &wrapped); err == nil {
+		flat := make(ProfessionalRoleIDs, 0, len(wrapped))
+		for _, item := range wrapped {
+			flat = append(flat, item.ProfessionalRoleId...)
+		}
+		*ids = flat
+		return nil
+	}
+
+	// Unknown shape: keep the vacancy decodable, just drop the role ids.
+	*ids = nil
+	return nil
 }
 
+// Employment is the vacancy "employment" field. hh.ru sends it either as a plain
+// enum string ("FULL", "PART", ...) or as an object ({"@type": "FULL"}).
 type Employment struct {
 	Type string `json:"@type"`
 }
 
-type WorkFormat struct {
-	WorkFormatsElement []string `json:"workFormatsElement"`
-}
+func (e *Employment) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
+		e.Type = ""
+		return nil
+	}
 
-type WorkScheduleDays struct {
-	WorkScheduleByDaysElement []string `json:"workScheduleByDaysElement"`
-}
+	var enum string
+	if err := json.Unmarshal(data, &enum); err == nil {
+		e.Type = enum
+		return nil
+	}
 
-type WorkingHours struct {
-	WorkingHoursElement []string `json:"workingHoursElement"`
-}
+	type plain Employment
+	var obj plain
+	if err := json.Unmarshal(data, &obj); err == nil {
+		*e = Employment(obj)
+		return nil
+	}
 
-type ExperimentalMode struct {
-	ExperimentalMode []string `json:"experimentalMode"`
+	// Unknown shape: keep the vacancy decodable, just drop the value.
+	e.Type = ""
+	return nil
 }
 
 type AutoResponse struct {
@@ -1162,9 +1257,9 @@ func (r *HHAIResponder) getChatsAwaitingReply(maxPages int) ([]ChatToReply, erro
 				continue
 			}
 
-			// На чаты старше 3-х дней не отвечаем
-			if time.Since(last.CreationTime) > 72*time.Hour {
-				logger.Debug("Stop: chat #%d last message older than 72h (%s)", chat.Id, last.CreationTime)
+			// На старые чаты не отвечаем (по умолчанию старше 3-х дней).
+			if time.Since(last.CreationTime) > r.chatAgeLimit {
+				logger.Debug("Stop: chat #%d last message older than %s (%s)", chat.Id, r.chatAgeLimit, last.CreationTime)
 				return results, nil
 			}
 
@@ -1259,7 +1354,7 @@ func JoinChatMessages(response *ChatDataResponse) string {
 }
 
 func (r *HHAIResponder) AutoRespondChats() error {
-	chatsToReply, err := r.getChatsAwaitingReply(10)
+	chatsToReply, err := r.getChatsAwaitingReply(r.maxChatPages)
 	if err != nil {
 		return fmt.Errorf("load chats error: %v", err)
 	}
@@ -1428,6 +1523,8 @@ type HHAIResponder struct {
 	forceLetter             bool
 	extraChatReplyPrompt    string
 	chatInterval            time.Duration
+	maxChatPages            int
+	chatAgeLimit            time.Duration
 	chatURL                 string
 	resumeProfileFrontURL   string
 	ignoredChats            []int64
@@ -1687,6 +1784,8 @@ func NewHHAIResponder(ctx context.Context, cfg Config) (*HHAIResponder, error) {
 		forceLetter:             cfg.ForceLetter,
 		extraChatReplyPrompt:    cfg.ExtraChatReplyPrompt,
 		chatInterval:            cfg.ChatInterval,
+		maxChatPages:            cfg.MaxChatPages,
+		chatAgeLimit:            cfg.ChatAgeLimit,
 	}
 
 	responder.requester = NewHHRequester(ctx, client, cfg.RequestInterval)
@@ -2998,7 +3097,7 @@ func cutEmbeddedJSON(data []byte, marker string) ([]byte, bool) {
 	return nil, false
 }
 
-func parseConfig() (Config, error) {
+func parseConfig(args []string) (Config, error) {
 	wd, err := os.Getwd()
 	if err != nil {
 		wd = "."
@@ -3006,33 +3105,37 @@ func parseConfig() (Config, error) {
 
 	cfg := Config{}
 
-	flag.StringVar(&cfg.SearchURL, "u", "", "URL для поиска вакансий")
-	flag.StringVar(&cfg.CookiesPath, "c", filepath.Join(wd, "cookies.txt"), "Путь к файлу cookies")
-	flag.StringVar(&cfg.LogLevel, "l", "info", "Уровень логирования: debug, info, warn, error")
-	flag.StringVar(&cfg.Resume, "r", "", "ID резюме (если не указан — используется последнее)")
-	flag.StringVar(&cfg.OutputPath, "o", "", "Файл для вывода результатов (по умолчанию — в STDOUT)")
-	flag.IntVar(&cfg.MaxResponses, "mr", 0, "Пропускать вакансии с количеством откликов больше N")
-	flag.BoolVar(&cfg.ListResumes, "R", false, "Показать список резюме и выйти")
-	flag.BoolVar(&cfg.ForceLetter, "force-letter", false, "Всегда генерировать сопроводительное письмо")
-	flag.DurationVar(&cfg.AITimeout, "ai-timeout", defaultAITimeout, "Общий таймаут AI-запроса: соединение и чтение ответа")
-	flag.DurationVar(&cfg.AIConnectTimeout, "ai-connect-timeout", defaultAIConnectTimeout, "Таймаут соединения с AI-сервером")
-	flag.DurationVar(&cfg.RequestInterval, "request-interval", defaultRequestInterval, "Минимальный интервал между запросами к hh.ru")
-	flag.DurationVar(&cfg.ChatInterval, "chat-interval", defaultChatInterval, "Интервал опроса новых сообщений в чатах (по умолчанию 1m)")
-	flag.IntVar(&cfg.AIAttempts, "ai-attempts", defaultAIAttempts, "Количество попыток отправить запрос к ИИ")
-	flag.StringVar(&cfg.AIAPIKey, "ai-api-key", "", "API-ключ AI")
-	flag.StringVar(&cfg.AIBaseURL, "ai-base-url", defaultAIBaseURL, "Базовый URL ИИ")
-	flag.StringVar(&cfg.AIModel, "ai-model", defaultAIModel, "Название модели")
-	flag.StringVar(&cfg.Contacts, "contacts", "", "Контакты для передачи работодателю")
-	flag.StringVar(&cfg.ExtraTestSolutionPrompt, "solution-prompt", "", "Дополнительный промпт для решения тестов при отклике")
-	flag.StringVar(&cfg.ExtraChatReplyPrompt, "chat-reply-prompt", "", "Дополнительный промпт для сообщений в чатах с работодателями")
-	flag.StringVar(&cfg.ExtraLetterPrompt, "letter-prompt", "", "Дополнительный промпт для сопроводительного письма")
-	flag.StringVar(&cfg.PromptsDir, "prompts-dir", defaultPromptsDir, "Каталог с *.md файлами контекста и промптов (chat.md, letter.md, solution.md)")
-	flag.Parse()
+	fs := flag.NewFlagSet("hh-ai-responder", flag.ExitOnError)
+
+	fs.StringVar(&cfg.SearchURL, "u", "", "URL для поиска вакансий")
+	fs.StringVar(&cfg.CookiesPath, "c", filepath.Join(wd, "cookies.txt"), "Путь к файлу cookies")
+	fs.StringVar(&cfg.LogLevel, "l", "info", "Уровень логирования: debug, info, warn, error")
+	fs.StringVar(&cfg.Resume, "r", "", "ID резюме (если не указан — используется последнее)")
+	fs.StringVar(&cfg.OutputPath, "o", "", "Файл для вывода результатов (по умолчанию — в STDOUT)")
+	fs.IntVar(&cfg.MaxResponses, "mr", 0, "Пропускать вакансии с количеством откликов больше N")
+	fs.BoolVar(&cfg.ListResumes, "R", false, "Показать список резюме и выйти")
+	fs.BoolVar(&cfg.ForceLetter, "force-letter", false, "Всегда генерировать сопроводительное письмо")
+	fs.DurationVar(&cfg.AITimeout, "ai-timeout", defaultAITimeout, "Общий таймаут AI-запроса: соединение и чтение ответа")
+	fs.DurationVar(&cfg.AIConnectTimeout, "ai-connect-timeout", defaultAIConnectTimeout, "Таймаут соединения с AI-сервером")
+	fs.DurationVar(&cfg.RequestInterval, "request-interval", defaultRequestInterval, "Минимальный интервал между запросами к hh.ru")
+	fs.DurationVar(&cfg.ChatInterval, "chat-interval", defaultChatInterval, "Интервал опроса новых сообщений в чатах (по умолчанию 1m)")
+	fs.IntVar(&cfg.MaxChatPages, "maxChatPages", defaultMaxChatPages, "Максимальное число страниц чатов, просматриваемых за один цикл (20 чатов на страницу)")
+	fs.DurationVar(&cfg.ChatAgeLimit, "ageLimit", defaultChatAgeLimit, "Не отвечать на чаты, последнее сообщение в которых старше этого возраста")
+	fs.IntVar(&cfg.AIAttempts, "ai-attempts", defaultAIAttempts, "Количество попыток отправить запрос к ИИ")
+	fs.StringVar(&cfg.AIAPIKey, "ai-api-key", "", "API-ключ AI")
+	fs.StringVar(&cfg.AIBaseURL, "ai-base-url", defaultAIBaseURL, "Базовый URL ИИ")
+	fs.StringVar(&cfg.AIModel, "ai-model", defaultAIModel, "Название модели")
+	fs.StringVar(&cfg.Contacts, "contacts", "", "Контакты для передачи работодателю")
+	fs.StringVar(&cfg.ExtraTestSolutionPrompt, "solution-prompt", "", "Дополнительный промпт для решения тестов при отклике")
+	fs.StringVar(&cfg.ExtraChatReplyPrompt, "chat-reply-prompt", "", "Дополнительный промпт для сообщений в чатах с работодателями")
+	fs.StringVar(&cfg.ExtraLetterPrompt, "letter-prompt", "", "Дополнительный промпт для сопроводительного письма")
+	fs.StringVar(&cfg.PromptsDir, "prompts-dir", defaultPromptsDir, "Каталог с *.md файлами контекста и промптов (chat.md, letter.md, solution.md)")
+	fs.Parse(args)
 
 	_ = loadDotEnv(".env")
 
 	flags := map[string]bool{}
-	flag.Visit(func(f *flag.Flag) {
+	fs.Visit(func(f *flag.Flag) {
 		flags[f.Name] = true
 	})
 
@@ -3075,6 +3178,24 @@ func parseConfig() (Config, error) {
 			cfg.ChatInterval = interval
 		}
 	}
+	if !flags["maxChatPages"] {
+		if value := getEnv("HH_MAX_CHAT_PAGES", ""); value != "" {
+			pages, err := strconv.Atoi(value)
+			if err != nil {
+				return Config{}, fmt.Errorf("invalid HH_MAX_CHAT_PAGES: %w", err)
+			}
+			cfg.MaxChatPages = pages
+		}
+	}
+	if !flags["ageLimit"] {
+		if value := getEnv("HH_CHAT_AGE_LIMIT", ""); value != "" {
+			limit, err := time.ParseDuration(value)
+			if err != nil {
+				return Config{}, fmt.Errorf("invalid HH_CHAT_AGE_LIMIT: %w", err)
+			}
+			cfg.ChatAgeLimit = limit
+		}
+	}
 
 	if cfg.AIAttempts < 1 {
 		return Config{}, errors.New("ai-attempts must be greater than 0")
@@ -3093,6 +3214,12 @@ func parseConfig() (Config, error) {
 	}
 	if cfg.ChatInterval <= 0 {
 		return Config{}, errors.New("chat-interval must be greater than 0")
+	}
+	if cfg.MaxChatPages < 1 {
+		return Config{}, errors.New("maxChatPages must be greater than 0")
+	}
+	if cfg.ChatAgeLimit <= 0 {
+		return Config{}, errors.New("ageLimit must be greater than 0")
 	}
 
 	return cfg, nil
@@ -3297,7 +3424,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cfg, err := parseConfig()
+	cfg, err := parseConfig(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

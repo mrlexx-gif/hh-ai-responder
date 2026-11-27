@@ -40,6 +40,16 @@ if (-not ($App.ToLower().EndsWith(".exe"))) {
     exit 3
 }
 
-# Запускаем приложение без передачи аргументов
-& ".\\$App"
+# Параметры запуска
+$AppArgs = @(
+    "-c", "./hh.ru_cookies.txt",
+    "-l", "debug",
+    "-o", "results.jsonl",
+    "-chat-interval", "30s",
+    "-maxChatPages", "10",
+    "-ageLimit", "72h"
+)
+
+# Запускаем приложение с указанными параметрами
+& ".\\$App" @AppArgs
 exit $LASTEXITCODE
