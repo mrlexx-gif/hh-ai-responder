@@ -7,15 +7,6 @@
 История переписки:
 {{ .ChatHistory }}
 
-Твои контакты: {{ .Contacts }}
-{{- if .GithubURL }}
-Github: {{ .GithubURL }}
-{{- end }}
-{{- if .Extra }}
-
-{{ .Extra }}
-{{- end }}
-
 Сообщение работодателя:
 {{ .Message }}
 {{- if .ReplyOptions }}

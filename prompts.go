@@ -52,6 +52,15 @@ type ChatPromptData struct {
 	Salary      string
 	Skills      string
 	Experience  string
+	// Contacts lists the candidate's contact details (from -contacts /
+	// HH_CONTACTS), may be empty.
+	Contacts string
+	// GithubURL is the candidate's GitHub link (from -github-url /
+	// HH_GITHUB_URL), may be empty.
+	GithubURL string
+	// Extra holds the additional instructions from -chat-reply-prompt /
+	// HH_CHAT_REPLY_PROMPT, may be empty.
+	Extra string
 }
 
 // ChatUserPromptData is the template context of the chat reply user prompt,

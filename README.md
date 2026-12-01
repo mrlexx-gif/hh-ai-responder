@@ -123,7 +123,7 @@ HH_PROMPTS_DIR=./my-prompts
 
 Файлы-переопределения поддерживают синтаксис Go `text/template`. Доступные переменные:
 
-- `chat.md`: `.FirstName`, `.LastName`, `.ResumeTitle`, `.Salary`, `.Skills`, `.Experience`;
+- `chat.md`: `.FirstName`, `.LastName`, `.ResumeTitle`, `.Salary`, `.Skills`, `.Experience`, `.Contacts`, `.GithubURL`, `.Extra`;
 - `chat_user.md`: `.Message`, `.ReplyOptions`, `.VacancyName`, `.Salary`, `.CompanyName`, `.ContactName`, `.GithubURL`, `.ChatHistory`, `.Contacts`, `.Extra`;
 - `letter.md`: `.FullName`, `.ResumeTitle`, `.Salary`, `.Skills`, `.Experience`, `.Contacts`, `.Extra`;
 - `solution.md`: `.GithubURL`, `.Contacts`, `.Extra`.

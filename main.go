@@ -1378,6 +1378,9 @@ func (r *HHAIResponder) AutoRespondChats() error {
 			Salary:      chatToReply.Salary,
 			Skills:      chatToReply.Skills,
 			Experience:  chatToReply.ResumeExperience,
+			Contacts:    strings.TrimSpace(r.contacts),
+			GithubURL:   r.githubURL,
+			Extra:       strings.TrimSpace(r.extraChatReplyPrompt),
 		})
 
 		temperature := 0.5

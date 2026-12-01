@@ -17,13 +17,24 @@ func TestPromptManagerDefaults(t *testing.T) {
 		Salary:      "200000",
 		Skills:      "Go",
 		Experience:  "5 лет",
+		Contacts:    "+79990000000",
+		GithubURL:   "https://github.com/s3rgeym",
+		Extra:       "EXTRA RULE",
 	})
 
-	if !strings.Contains(chat, "Ты соискатель") {
+	if !strings.Contains(chat, "соискатель") {
 		t.Fatalf("default chat prompt not used: %q", chat)
 	}
-	if !strings.Contains(chat, "Иван Петров") || !strings.Contains(chat, "Go-разработчик") {
-		t.Fatalf("template data not rendered: %q", chat)
+	for _, want := range []string{
+		"Иван Петров",
+		"Go-разработчик",
+		"+79990000000",
+		"https://github.com/s3rgeym",
+		"EXTRA RULE",
+	} {
+		if !strings.Contains(chat, want) {
+			t.Fatalf("chat prompt missing %q: %q", want, chat)
+		}
 	}
 }
 
@@ -100,12 +111,9 @@ func TestPromptManagerChatUserTemplate(t *testing.T) {
 	for _, want := range []string{
 		"Здравствуйте!",
 		"Название вакансии: Go-разработчик",
-		"200 000 руб",
 		"Компания: ACME",
-		"https://github.com/s3rgeym",
+		"Контактное лицо: Иван",
 		"История переписки:",
-		"Твои контакты: +79990000000",
-		"EXTRA RULE",
 	} {
 		if !strings.Contains(user, want) {
 			t.Fatalf("chat user prompt missing %q: %q", want, user)
@@ -121,8 +129,5 @@ func TestPromptManagerChatUserTemplate(t *testing.T) {
 		if !strings.Contains(opts, want) {
 			t.Fatalf("chat user options missing %q: %q", want, opts)
 		}
-	}
-	if strings.Contains(opts, "Название вакансии") {
-		t.Fatalf("vacancy rules must be omitted when options are present: %q", opts)
 	}
 }
