@@ -86,6 +86,7 @@ type Config struct {
 	ChatAgeLimit            time.Duration
 	OutputPath              string
 	Contacts                string
+	GithubURL               string
 	ListResumes             bool
 	ForceLetter             bool
 	ExtraChatReplyPrompt    string
@@ -1407,7 +1408,7 @@ func (r *HHAIResponder) AutoRespondChats() error {
 			Salary:       chatToReply.VacancyCompensation,
 			CompanyName:  chatToReply.CompanyName,
 			ContactName:  chatToReply.ContactName,
-			GithubURL:    defaultGithubURL,
+			GithubURL:    r.githubURL,
 			ChatHistory:  chatHistory,
 			Contacts:     strings.TrimSpace(r.contacts),
 			Extra:        strings.TrimSpace(r.extraChatReplyPrompt),
@@ -1519,6 +1520,7 @@ type HHAIResponder struct {
 	extraLetterPrompt       string
 	extraTestSolutionPrompt string
 	contacts                string
+	githubURL               string
 	outputPath              string
 	forceLetter             bool
 	extraChatReplyPrompt    string
@@ -1780,6 +1782,7 @@ func NewHHAIResponder(ctx context.Context, cfg Config) (*HHAIResponder, error) {
 		extraLetterPrompt:       cfg.ExtraLetterPrompt,
 		extraTestSolutionPrompt: cfg.ExtraTestSolutionPrompt,
 		contacts:                cfg.Contacts,
+		githubURL:               cfg.GithubURL,
 		outputPath:              cfg.OutputPath,
 		forceLetter:             cfg.ForceLetter,
 		extraChatReplyPrompt:    cfg.ExtraChatReplyPrompt,
@@ -2548,7 +2551,7 @@ func (r *HHAIResponder) ApplyVacancyWithTest(vacancyId int, letter string) (map[
 	payload.Set("country_ids", "[]")
 
 	solutions, err := r.ai.SolveTests(test.Tasks, r.prompts.Solution(SolutionPromptData{
-		GithubURL: defaultGithubURL,
+		GithubURL: r.githubURL,
 		Contacts:  r.contacts,
 		Extra:     r.extraTestSolutionPrompt,
 	}))
@@ -3126,6 +3129,7 @@ func parseConfig(args []string) (Config, error) {
 	fs.StringVar(&cfg.AIBaseURL, "ai-base-url", defaultAIBaseURL, "Базовый URL ИИ")
 	fs.StringVar(&cfg.AIModel, "ai-model", defaultAIModel, "Название модели")
 	fs.StringVar(&cfg.Contacts, "contacts", "", "Контакты для передачи работодателю")
+	fs.StringVar(&cfg.GithubURL, "github-url", defaultGithubURL, "Ссылка на GitHub, подставляемая в промпты (chat_user.md, solution.md)")
 	fs.StringVar(&cfg.ExtraTestSolutionPrompt, "solution-prompt", "", "Дополнительный промпт для решения тестов при отклике")
 	fs.StringVar(&cfg.ExtraChatReplyPrompt, "chat-reply-prompt", "", "Дополнительный промпт для сообщений в чатах с работодателями")
 	fs.StringVar(&cfg.ExtraLetterPrompt, "letter-prompt", "", "Дополнительный промпт для сопроводительного письма")
@@ -3165,6 +3169,9 @@ func parseConfig(args []string) (Config, error) {
 	}
 	if !flags["contacts"] {
 		cfg.Contacts = getEnv("HH_CONTACTS", cfg.Contacts)
+	}
+	if !flags["github-url"] {
+		cfg.GithubURL = getEnv("HH_GITHUB_URL", cfg.GithubURL)
 	}
 	if !flags["prompts-dir"] {
 		cfg.PromptsDir = getEnv("HH_PROMPTS_DIR", cfg.PromptsDir)

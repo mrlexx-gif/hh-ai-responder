@@ -81,6 +81,7 @@ cp example.env .env
 | `HH_SOLUTION_PROMPT`   | `-solution-prompt`   | Дополнительные инструкции для решения тестов.                          |
 | `HH_CHAT_REPLY_PROMPT` | `-chat-reply-prompt` | Дополнительные инструкции для ответов в чатах с работодателями.        |
 | `HH_CONTACTS`          | `-contacts`          | Контакты (телефон, email и т.д.), которые будут добавлены в сообщение. |
+| `HH_GITHUB_URL`        | `-github-url`        | Ссылка на GitHub для переменной `.GithubURL` в промптах (по умолчанию `https://github.com/s3rgeym`). |
 | `HH_PROMPTS_DIR`       | `-prompts-dir`       | Каталог с `*.md` файлами контекста и переопределения промптов.         |
 | `HH_CHAT_INTERVAL`     | `-chat-interval`     | Интервал опроса новых сообщений в чатах (по умолчанию `1m`).           |
 | `HH_MAX_CHAT_PAGES`    | `-maxChatPages`     | Сколько страниц чатов сканировать за один цикл (по умолчанию `10`, 20 чатов на страницу). |
@@ -127,7 +128,7 @@ HH_PROMPTS_DIR=./my-prompts
 - `letter.md`: `.FullName`, `.ResumeTitle`, `.Salary`, `.Skills`, `.Experience`, `.Contacts`, `.Extra`;
 - `solution.md`: `.GithubURL`, `.Contacts`, `.Extra`.
 
-Здесь `.Extra` — содержимое соответствующего параметра `-letter-prompt`, `-solution-prompt` или `-chat-reply-prompt`.
+Здесь `.Extra` — содержимое соответствующего параметра `-letter-prompt`, `-solution-prompt` или `-chat-reply-prompt`, а `.GithubURL` — значения параметра `-github-url` (или переменной окружения `HH_GITHUB_URL`; по умолчанию `https://github.com/s3rgeym`).
 
 При наличии `chat_user.md` выбирается одна из двух ветвей шаблона: если `.ReplyOptions` не пуст, выводится требование ответить строго одним из предложенных вариантов, иначе — данные о вакансии, правила ответа и `.ChatHistory`. Файлы дополнительного контекста (`любые другие *.md`) добавляются только к системным промптам и не подмешиваются в пользовательский промпт `chat_user.md`.
 

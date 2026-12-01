@@ -531,3 +531,45 @@ func TestParseConfigRejectsInvalidChatScanSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestParseConfigGithubURLDefault(t *testing.T) {
+	// Run from an empty directory so that a local .env cannot affect the result.
+	t.Chdir(t.TempDir())
+	t.Setenv("HH_GITHUB_URL", "")
+
+	cfg, err := parseConfig(nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.GithubURL != defaultGithubURL {
+		t.Fatalf("GithubURL = %q, want %q", cfg.GithubURL, defaultGithubURL)
+	}
+}
+
+func TestParseConfigGithubURLFlag(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HH_GITHUB_URL", "https://github.com/from-env")
+
+	const want = "https://github.com/from-flag"
+	cfg, err := parseConfig([]string{"-github-url", want})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.GithubURL != want {
+		t.Fatalf("GithubURL = %q, want %q (flag must win over env)", cfg.GithubURL, want)
+	}
+}
+
+func TestParseConfigGithubURLFromEnv(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const want = "https://github.com/from-env"
+	t.Setenv("HH_GITHUB_URL", want)
+
+	cfg, err := parseConfig(nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.GithubURL != want {
+		t.Fatalf("GithubURL = %q, want %q", cfg.GithubURL, want)
+	}
+}
