@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -169,6 +170,70 @@ func TestResumeSearchParamsKeepsExplicitFilters(t *testing.T) {
 	}
 	if got := params.Get("resume"); got != "explicit-hash" {
 		t.Fatalf("expected explicit resume to be preserved, got %q", got)
+	}
+}
+
+func TestLoadProfileStateMergesResumeProfileBlobs(t *testing.T) {
+	// The resume profile page embeds the resume list in the
+	// ResumeProfileFront-InitialState template, while the site config (chatik
+	// host and friends) is only present in the global {"redirectConfig": state.
+	resumeState := `{"userType":"applicant","userId":"42","latestResumeHash":"hash-1",` +
+		`"account":{"firstName":"Ivan"},` +
+		`"applicantResumes":[{"_attributes":{"id":"7","hash":"hash-1","user":"42"},` +
+		`"title":[{"string":"Go dev"}],"salary":[{"amount":100,"currency":"RUR"}],` +
+		`"area":[{"title":"Moscow"}],"keySkills":[{"string":"Go"}]}]}`
+	pageState := `{"redirectConfig":{"strictMode":true},` +
+		`"account":{"firstName":"Ivan","lastName":"Petrov"},` +
+		`"config":{"externalMicroFrontendHosts":{"chatik":"https://chatik.hh.ru",` +
+		`"resume-profile-front":"https://resume-profile-front.hh.ru"}}}`
+
+	body := `<html><noindex><template class="ResumeProfileFront-InitialState">` +
+		resumeState + `</template></noindex><script>` + pageState + `</script></html>`
+
+	state, err := loadProfileState(unescapeEmbeddedJSON(body))
+	if err != nil {
+		t.Fatalf("loadProfileState: %v", err)
+	}
+
+	if state.LatestResumeHash != "hash-1" {
+		t.Fatalf("expected latestResumeHash=hash-1, got %q", state.LatestResumeHash)
+	}
+	if state.UserId != "42" {
+		t.Fatalf("expected userId=42, got %q", state.UserId)
+	}
+	if len(state.ApplicantResumes) != 1 {
+		t.Fatalf("expected 1 resume, got %d", len(state.ApplicantResumes))
+	}
+	if got := state.ApplicantResumes[0].Attributes.Hash; got != "hash-1" {
+		t.Fatalf("expected resume hash-1, got %q", got)
+	}
+	if got := state.Account.LastName; got != "Petrov" {
+		t.Fatalf("expected lastName merged from the page state, got %q", got)
+	}
+	if got := state.Config.ExternalMicroFrontendHosts.Chatik; got != "https://chatik.hh.ru" {
+		t.Fatalf("expected chatik host from the page state, got %q", got)
+	}
+	if got := state.Config.ExternalMicroFrontendHosts.ResumeProfileFront; got != "https://resume-profile-front.hh.ru" {
+		t.Fatalf("expected resume profile host from the page state, got %q", got)
+	}
+}
+
+func TestUnescapeEmbeddedJSON(t *testing.T) {
+	raw := `{"latestResumeHash":"hash-1","applicantResumes":[]}`
+
+	escapedVariants := map[string]string{
+		"numeric": "&#34;",
+		"named":   "\x26quot;",
+	}
+	for name, entity := range escapedVariants {
+		escaped := strings.ReplaceAll(raw, `"`, entity)
+		if got := unescapeEmbeddedJSON(escaped); got != raw {
+			t.Fatalf("%s entities: expected %q, got %q", name, raw, got)
+		}
+	}
+
+	if got := unescapeEmbeddedJSON(raw); got != raw {
+		t.Fatalf("plain JSON must be returned unchanged, got %q", got)
 	}
 }
 

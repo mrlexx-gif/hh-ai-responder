@@ -1657,6 +1657,62 @@ type ResumeItem struct {
 	Salary string
 }
 
+// profileResume mirrors one item of the applicantResumes list embedded in the
+// hh.ru page state.
+type profileResume struct {
+	Attributes struct {
+		Id   string `json:"id"`
+		Hash string `json:"hash"`
+		User string `json:"user"`
+	} `json:"_attributes"`
+	Title []struct {
+		String string `json:"string"`
+	} `json:"title"`
+	Salary []struct {
+		Amount   int    `json:"amount"`
+		Currency string `json:"currency"`
+	} `json:"salary"`
+	Area []struct {
+		Title string `json:"title"`
+	} `json:"area"`
+	KeySkills []struct {
+		String string `json:"string"`
+	} `json:"keySkills"`
+}
+
+// profileConfig mirrors the parts of the hh.ru page config the app needs.
+type profileConfig struct {
+	StaticHost                 string `json:"staticHost"`
+	ApiXhhHost                 string `json:"apiXhhHost"`
+	HhcdnHost                  string `json:"hhcdnHost"`
+	ImageResizingCdnHost       string `json:"imageResizingCdnHost"`
+	DevBuildNotifyEnabled      bool   `json:"devBuildNotifyEnabled"`
+	ExternalMicroFrontendHosts struct {
+		ApplicantServicesFront string `json:"applicant-services-front"`
+		EmployerReviewsFront   string `json:"employer-reviews-front"`
+		Chatik                 string `json:"chatik"`
+		SkillsFront            string `json:"skills-front"`
+		SupportFront           string `json:"support-front"`
+		ResumeProfileFront     string `json:"resume-profile-front"`
+		BrandingFront          string `json:"branding-front"`
+		WebcallFront           string `json:"webcall-front"`
+		MentorsFront           string `json:"mentors-front"`
+		CareerPlatformFront    string `json:"career-platform-front"`
+	} `json:"externalMicroFrontendHosts"`
+}
+
+// profileState mirrors the subset of the hh.ru page state the app needs.
+type profileState struct {
+	LatestResumeHash  string          `json:"latestResumeHash"`
+	UserId            string          `json:"userId"`
+	ApplicantResumes  []profileResume `json:"applicantResumes"`
+	Account           AccountInfo     `json:"account"`
+	UserNotifications []struct {
+		UserId int64 `json:"userId"`
+	} `json:"userNotifications"`
+	Config profileConfig `json:"config"`
+}
+
 type Logger struct {
 	base  *log.Logger
 	level LogLevel
@@ -1822,14 +1878,31 @@ func NewHHAIResponder(ctx context.Context, cfg Config) (*HHAIResponder, error) {
 
 	logger.Debug("You are logged as: %s #%d", responder.GetFullName(), responder.userId)
 
+	resumeWasSelected := responder.resumeHash != ""
 	if responder.resumeHash == "" {
 		responder.resumeHash = responder.latestResumeHash
 	}
 
 	resume := responder.GetCurrentResume()
 
+	// latestResumeHash may point to a resume that is no longer listed (deleted,
+	// archived, ...). When the user did not pick a resume explicitly, fall back
+	// to the first available one instead of refusing to start.
+	if resume == nil && !resumeWasSelected && len(responder.resumes) > 0 {
+		logger.Warn("Latest resume %q not found, using %q instead", responder.resumeHash, responder.resumes[0].Hash)
+		responder.resumeHash = responder.resumes[0].Hash
+		resume = responder.GetCurrentResume()
+	}
+
 	if resume == nil {
-		return nil, errors.New("resume not found")
+		if len(responder.resumes) == 0 {
+			return nil, errors.New("no resumes found for this account")
+		}
+		available := make([]string, 0, len(responder.resumes))
+		for _, item := range responder.resumes {
+			available = append(available, item.Hash)
+		}
+		return nil, fmt.Errorf("resume %q not found (available: %s)", responder.resumeHash, strings.Join(available, ", "))
 	}
 
 	logger.Debug("Current resume hash=%s (%s)", responder.resumeHash, resume.Title)
@@ -2106,6 +2179,95 @@ func (c *AIClient) SolveTests(tasks []Task, systemPrompt string) (map[int]Soluti
 	return results, nil
 }
 
+// profileStateMarkers lists the places where hh.ru embeds the page state that
+// holds the applicant's resumes, in order of preference. The resume profile page
+// keeps the resume list inside the ResumeProfileFront-InitialState template,
+// while other layouts expose it in the global {"redirectConfig": state. Both
+// layouts can also contain unrelated JSON blobs under the same markers, so every
+// candidate is decoded and merged.
+var profileStateMarkers = []string{
+	"ResumeProfileFront-InitialState",
+	`{"redirectConfig":`,
+}
+
+// loadProfileState decodes the page state embedded by hh.ru. The resume list may
+// live in a different blob than the site config (the resume profile page renders
+// its own micro-frontend state inside the ResumeProfileFront-InitialState
+// template), so the blobs are merged: resumes come from whichever blob carries
+// them, while account and config values come from the first blob providing them.
+func loadProfileState(body string) (profileState, error) {
+	var merged profileState
+	found := false
+
+	for _, marker := range profileStateMarkers {
+		for offset := 0; ; {
+			idx := strings.Index(body[offset:], marker)
+			if idx == -1 {
+				break
+			}
+			idx += offset
+			offset = idx + len(marker)
+
+			rel := strings.Index(body[idx:], "{")
+			if rel == -1 {
+				continue
+			}
+
+			var state profileState
+			if err := json.NewDecoder(strings.NewReader(body[idx+rel:])).Decode(&state); err != nil {
+				if logger != nil {
+					logger.Debug("failed to parse embedded state at %q: %v", marker, err)
+				}
+				continue
+			}
+			found = true
+
+			if len(merged.ApplicantResumes) == 0 && len(state.ApplicantResumes) > 0 {
+				merged.ApplicantResumes = state.ApplicantResumes
+			}
+			if merged.LatestResumeHash == "" {
+				merged.LatestResumeHash = state.LatestResumeHash
+			}
+			if merged.UserId == "" {
+				merged.UserId = state.UserId
+			}
+			if len(merged.UserNotifications) == 0 {
+				merged.UserNotifications = state.UserNotifications
+			}
+			if merged.Account.FirstName == "" {
+				merged.Account.FirstName = state.Account.FirstName
+			}
+			if merged.Account.MiddleName == "" {
+				merged.Account.MiddleName = state.Account.MiddleName
+			}
+			if merged.Account.LastName == "" {
+				merged.Account.LastName = state.Account.LastName
+			}
+			if merged.Account.Email == "" {
+				merged.Account.Email = state.Account.Email
+			}
+			if merged.Config.ExternalMicroFrontendHosts.Chatik == "" {
+				merged.Config = state.Config
+			}
+		}
+	}
+
+	if !found {
+		return profileState{}, errors.New("redirect config not found on page")
+	}
+	return merged, nil
+}
+
+// unescapeEmbeddedJSON decodes the HTML entities hh.ru uses to escape the JSON
+// embedded into its pages: numeric entities ({&#34;) on some layouts and named
+// entities (") on others.
+func unescapeEmbeddedJSON(body string) string {
+	if strings.Contains(body, "&#34;") || strings.Contains(body, "\x26quot;") {
+		return html.UnescapeString(body)
+	}
+	return body
+}
+
 func (r *HHAIResponder) LoadProfileData() error {
 	if err := r.ctx.Err(); err != nil {
 		return err
@@ -2127,81 +2289,11 @@ func (r *HHAIResponder) LoadProfileData() error {
 
 	bodyText := string(resp.Body)
 
-	if strings.Contains(bodyText, "{&#34;") {
-		bodyText = html.UnescapeString(bodyText)
-	}
+	bodyText = unescapeEmbeddedJSON(bodyText)
 
-	target := `{"redirectConfig":`
-	idx := strings.Index(bodyText, target)
-	if idx == -1 {
-		return errors.New("redirect config not found on page")
-	}
-
-	// jsonStart := bodyText[idx:]
-	//logger.Debug("%.255s", jsonStart)
-
-	var resumesData struct {
-		LatestResumeHash string `json:"latestResumeHash"`
-		ApplicantResumes []struct {
-			Attributes struct {
-				Id   string `json:"id"`
-				Hash string `json:"hash"`
-				User string `json:"user"`
-			} `json:"_attributes"`
-			Title []struct {
-				String string `json:"string"`
-			} `json:"title"`
-			Salary []struct {
-				Amount   int    `json:"amount"`
-				Currency string `json:"currency"`
-			} `json:"salary"`
-			Area []struct {
-				Title string `json:"title"`
-			} `json:"area"`
-			KeySkills []struct {
-				String string `json:"string"`
-			} `json:"keySkills"`
-		} `json:"applicantResumes"`
-		Account struct {
-			FirstName  string `json:"firstName"`
-			MiddleName string `json:"middleName"`
-			LastName   string `json:"lastName"`
-			Email      string `json:"email"`
-		} `json:"account"`
-		UserNotifications []struct {
-			UserId int64 `json:"userId"`
-		} `json:"userNotifications"`
-		// Chatik struct {
-		// 	ChatikOrigin string `json:"chatikOrigin"`
-		// } `json:"chatik"`
-		Config struct {
-			StaticHost                 string `json:"staticHost"`
-			ApiXhhHost                 string `json:"apiXhhHost"`
-			HhcdnHost                  string `json:"hhcdnHost"`
-			ImageResizingCdnHost       string `json:"imageResizingCdnHost"`
-			DevBuildNotifyEnabled      bool   `json:"devBuildNotifyEnabled"`
-			ExternalMicroFrontendHosts struct {
-				ApplicantServicesFront string `json:"applicant-services-front"`
-				EmployerReviewsFront   string `json:"employer-reviews-front"`
-				Chatik                 string `json:"chatik"`
-				SkillsFront            string `json:"skills-front"`
-				SupportFront           string `json:"support-front"`
-				ResumeProfileFront     string `json:"resume-profile-front"`
-				BrandingFront          string `json:"branding-front"`
-				WebcallFront           string `json:"webcall-front"`
-				MentorsFront           string `json:"mentors-front"`
-				CareerPlatformFront    string `json:"career-platform-front"`
-			} `json:"externalMicroFrontendHosts"`
-		} `json:"config"`
-	}
-
-	// if err := json.Unmarshal([]byte(jsonStart), &resumesData); err != nil {
-	// 	return fmt.Errorf("failed to parse resumes: %w", err)
-	// }
-
-	decoder := json.NewDecoder(strings.NewReader(bodyText[idx:]))
-	if err := decoder.Decode(&resumesData); err != nil {
-		return fmt.Errorf("failed to parse resumes: %w", err)
+	resumesData, err := loadProfileState(bodyText)
+	if err != nil {
+		return err
 	}
 
 	r.latestResumeHash = resumesData.LatestResumeHash
@@ -2209,11 +2301,16 @@ func (r *HHAIResponder) LoadProfileData() error {
 	r.middleName = resumesData.Account.MiddleName
 	r.lastName = resumesData.Account.LastName
 	r.email = resumesData.Account.Email
-	// The applicant's user id is no longer populated in userNotifications on the
-	// new /applicant/my_resumes page; it is available in each resume's _attributes.user.
-	if len(resumesData.UserNotifications) > 0 {
+	// The applicant's user id is exposed as userId on the resume profile page and
+	// in each resume's _attributes.user; userNotifications is legacy.
+	switch {
+	case resumesData.UserId != "":
+		if id, err := strconv.ParseInt(resumesData.UserId, 10, 64); err == nil {
+			r.userId = id
+		}
+	case len(resumesData.UserNotifications) > 0:
 		r.userId = resumesData.UserNotifications[0].UserId
-	} else if len(resumesData.ApplicantResumes) > 0 {
+	case len(resumesData.ApplicantResumes) > 0:
 		if id, err := strconv.ParseInt(resumesData.ApplicantResumes[0].Attributes.User, 10, 64); err == nil {
 			r.userId = id
 		}
@@ -2406,9 +2503,7 @@ func (r *HHAIResponder) GetResumeExperience() (string, error) {
 
 	bodyText := string(resp.Body)
 
-	if strings.Contains(bodyText, "{&#34;") {
-		bodyText = html.UnescapeString(bodyText)
-	}
+	bodyText = unescapeEmbeddedJSON(bodyText)
 
 	target := `{"redirectConfig":`
 	idx := strings.Index(bodyText, target)
@@ -2486,9 +2581,7 @@ func (r *HHAIResponder) GetVacancyDescription(vacancyId int) (string, error) {
 
 	bodyText := string(resp.Body)
 
-	if strings.Contains(bodyText, "{&#34;") {
-		bodyText = html.UnescapeString(bodyText)
-	}
+	bodyText = unescapeEmbeddedJSON(bodyText)
 
 	target := `{"redirectConfig":`
 	idx := strings.Index(bodyText, target)
